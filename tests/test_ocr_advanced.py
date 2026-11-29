@@ -104,3 +104,33 @@ def test_ocr_engine_factory():
 
     with pytest.raises(ValueError, match="Unknown OCR backend"):
         get_ocr_engine("unsupported_backend_xyz")
+
+
+@pytest.mark.parametrize("probe_available", [False, True])
+def test_legacy_winrt_selection_always_uses_rapidocr(monkeypatch, caplog, probe_available):
+    from ugm.core import ocr
+
+    class LegacyWinRT:
+        def __init__(self, **options):
+            self.is_available = probe_available
+
+    class RecordingRapidOCR:
+        def __init__(self, **options):
+            self.options = options
+
+    monkeypatch.setattr(ocr, "WinRTOcrEngine", LegacyWinRT)
+    monkeypatch.setattr(ocr, "RapidOCREngine", RecordingRapidOCR)
+    engine = get_ocr_engine(" WinRT ", lang_tag="en-US", min_score=0.62)
+    assert isinstance(engine, RecordingRapidOCR)
+    assert engine.options == {"min_score": 0.62}
+    assert "not implemented" in caplog.text
+    assert "falling back to RapidOCR" in caplog.text
+
+
+def test_direct_winrt_stub_never_reports_available():
+    from ugm.core.ocr import WinRTOcrEngine
+
+    engine = WinRTOcrEngine()
+    assert not engine.is_available
+    with pytest.raises(RuntimeError, match="not implemented"):
+        engine.read_text(np.zeros((32, 48, 3), dtype=np.uint8))

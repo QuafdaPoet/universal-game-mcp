@@ -1,12 +1,11 @@
 """
 Universal Game MCP (UGM) - OCR Subsystem
 Provides event-driven, CPU-optimized OCR using RapidOCR (ONNXRuntime PP-OCR),
-with ROI cropping, coordinate normalization, and optional WinRT OCR fallback.
+with ROI cropping and coordinate normalization.
 """
 
 from __future__ import annotations
 import os
-import sys
 import time
 import logging
 from abc import ABC, abstractmethod
@@ -170,33 +169,14 @@ class RapidOCREngine(BaseOCREngine):
 
 
 class WinRTOcrEngine(BaseOCREngine):
-    """
-    Optional Windows native OCR using WinRT Windows.Media.Ocr.
-    Zero ONNX overhead when running on native Windows 10/11 with winsdk.
-    """
+    """Compatibility stub; native WinRT OCR is not implemented."""
 
     def __init__(self, lang_tag: str = "en-US"):
         self.lang_tag = lang_tag
-        self._available = False
-        self._check_availability()
-
-    def _check_availability(self) -> None:
-        if sys.platform != "win32":
-            self._available = False
-            return
-        try:
-            import winsdk.windows.media.ocr as ocr
-            import winsdk.windows.globalization as glob
-            lang = glob.Language(self.lang_tag)
-            self._available = ocr.OcrEngine.is_language_supported(lang)
-            logger.info("WinRTOcrEngine available: %s", self._available)
-        except Exception as e:
-            logger.debug("WinRTOcrEngine not available: %s", e)
-            self._available = False
 
     @property
     def is_available(self) -> bool:
-        return self._available
+        return False
 
     def read_text(
         self,
@@ -204,12 +184,7 @@ class WinRTOcrEngine(BaseOCREngine):
         roi: Optional[NormalizedRect] = None,
         event_tag: Optional[str] = None
     ) -> OCRResult:
-        if not self._available:
-            raise RuntimeError("WinRT OCR is not available on this system")
-
-        # WinRT OCR requires SoftwareBitmap conversion
-        # If needed, can be invoked, but we provide RapidOCREngine as the primary cross-compatible engine
-        raise NotImplementedError("Use RapidOCREngine for unified high-accuracy OCR")
+        raise RuntimeError("WinRT OCR is not implemented; use get_ocr_engine('rapidocr')")
 
 
 class RapidOCRLiteEngine(RapidOCREngine):
@@ -259,7 +234,8 @@ class MockOCREngine(BaseOCREngine):
 def get_ocr_engine(backend: str = "rapidocr", **kwargs: Any) -> BaseOCREngine:
     """
     Pluggable OCR Engine factory.
-    Supported backends: 'rapidocr' (default), 'rapidocr_lite', 'winrt', 'mock'.
+    Supported backends: 'rapidocr' (default), 'rapidocr_lite', and 'mock'.
+    'winrt' is a legacy alias that warns and uses RapidOCR.
     """
     b = backend.lower().strip()
     if b == "rapidocr":
@@ -267,13 +243,11 @@ def get_ocr_engine(backend: str = "rapidocr", **kwargs: Any) -> BaseOCREngine:
     elif b in ("rapidocr_lite", "rapidocrlite", "lite"):
         return RapidOCRLiteEngine(**kwargs)
     elif b == "winrt":
-        engine = WinRTOcrEngine(**kwargs)
-        if not engine.is_available:
-            logger.warning("WinRT OCR is not available on this system; falling back to RapidOCR.")
-            return RapidOCREngine(**kwargs)
-        return engine
+        logger.warning("WinRT OCR is not implemented; falling back to RapidOCR.")
+        kwargs.pop("lang_tag", None)  # WinRT-only option; RapidOCR uses its own model.
+        return RapidOCREngine(**kwargs)
     elif b == "mock":
         return MockOCREngine(**kwargs)
     else:
-        raise ValueError(f"Unknown OCR backend '{backend}'. Supported: 'rapidocr', 'rapidocr_lite', 'winrt', 'mock'")
+        raise ValueError(f"Unknown OCR backend '{backend}'. Supported: 'rapidocr', 'rapidocr_lite', 'mock'; 'winrt' is a legacy alias")
 
