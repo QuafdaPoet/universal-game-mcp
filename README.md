@@ -18,6 +18,10 @@ The AI model provides high-level reasoning and decision-making. Universal Game M
 - **Navigation**: Multi-signal UI state classification and Dijkstra shortest-path menu traversal.
 - **Self-Learning & Exploration**: Autonomous interactive UI probing, 4-state knowledge lifecycle (`candidate` → `verified` → `suspect` → `rejected`), and cross-game concept generalization.
 
+RapidOCR performs text recognition. The Python factory accepts the legacy `winrt`
+name for compatibility, logs a warning, and uses RapidOCR. It does not use
+Windows native OCR or honor a WinRT `lang_tag`.
+
 ---
 
 ## ⚡ Measured Benchmark & Performance Profile
