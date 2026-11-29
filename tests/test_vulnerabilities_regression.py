@@ -112,17 +112,21 @@ class TestVulnerabilitiesRegression(unittest.TestCase):
         """VULN-01: Confirm legitimate paths inside sandbox save successfully."""
         sandbox_dir = os.path.join(self.test_dir, "captures")
         os.makedirs(sandbox_dir, exist_ok=True)
+        # Windows temp paths may use a short name or alias. Resolve both sides.
+        resolved_root = os.path.normcase(os.path.realpath(sandbox_dir))
         frame = np.zeros((100, 100, 3), dtype=np.uint8)
 
         # Direct file
         saved_file = CaptureManager.save_image(frame, "screen_001.png", base_dir=sandbox_dir)
         self.assertTrue(os.path.exists(saved_file))
-        self.assertEqual(os.path.commonpath([sandbox_dir, os.path.realpath(saved_file)]), os.path.realpath(sandbox_dir))
+        resolved_file = os.path.normcase(os.path.realpath(saved_file))
+        self.assertEqual(os.path.commonpath([resolved_root, resolved_file]), resolved_root)
 
         # Safe nested subdirectory
         saved_nested = CaptureManager.save_image(frame, "hoi4/sub/frame.png", base_dir=sandbox_dir)
         self.assertTrue(os.path.exists(saved_nested))
-        self.assertEqual(os.path.commonpath([sandbox_dir, os.path.realpath(saved_nested)]), os.path.realpath(sandbox_dir))
+        resolved_file = os.path.normcase(os.path.realpath(saved_nested))
+        self.assertEqual(os.path.commonpath([resolved_root, resolved_file]), resolved_root)
 
     def test_vuln01_empty_path_raises_value_error(self):
         """VULN-01: Empty or whitespace-only file_path raises ValueError."""
