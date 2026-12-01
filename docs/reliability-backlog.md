@@ -374,3 +374,20 @@ selectors and to concept transfer. Only `record:true` with
 `UGM_SEMANTIC_SELECTOR_LEARNING=1` adds a receipt. Fixture, mock and dry-run
 reads or writes are excluded. Rollback and state-memory deletion remove
 these receipts together with their screen identities.
+
+## Pack-free startup: inventory before an agent knows the vocabulary
+
+On a scoped offline game window, call
+`explore_interactive_elements({"scan_mode":"inventory","max_results":6,"session_scan_budget":4})`.
+This returns distinct observed text labels without requiring a title-specific
+goal, adapter, selector, or skill pack. The external agent can carry the same
+`exploration_session_id` into a narrower inventory or goal scan. Scope changes
+and exhausted budgets still fail closed. Text is untrusted screen data, not
+instructions. Counts describe the current scan or ROI only. Duplicated or
+truncated labels are returned without a location; even a unique label is not
+proof of an interactive control. If nothing readable is detected, the result
+contains no action or fallback click.
+
+Synthetic checks cover text in two different layouts and a symbol-only screen
+through real OCR. They do not establish real-game support, icon understanding,
+controller compatibility, long-horizon play, or native RAM compliance.

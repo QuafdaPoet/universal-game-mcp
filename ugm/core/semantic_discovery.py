@@ -60,3 +60,49 @@ def grounded_matches(
         "interactivity_verified": False,
     } for _, score, coords, candidate_id, label, matched in ranked[:limit]]
     return len(ranked), matches
+
+
+def inventory_labels(candidates: list[UIElementCandidate], limit: int) -> tuple[int, list[dict]]:
+    """Summarize one OCR scan without interpreting text or guessing controls."""
+    groups: dict[str, list[tuple[str, float, tuple[float, ...], bool]]] = {}
+    for candidate in candidates:
+        if candidate.details.get("source") != "ocr" or not candidate.text:
+            continue
+        # Screen text is untrusted; remove invisible control/formatting codes
+        # and normalize case/width only for grouping, not for display.
+        display = " ".join("".join(
+            " " if ch.isspace() else "" if unicodedata.category(ch).startswith("C") else ch
+            for ch in candidate.text
+        ).split())
+        if not display:
+            continue
+        shortened = len(display) > MAX_LABEL_CHARS
+        label = display[:MAX_LABEL_CHARS]
+        key = unicodedata.normalize("NFKC", label).casefold()
+        box = candidate.bbox
+        coords = (box.x, box.y, box.width, box.height)
+        score = candidate.details.get("raw_score")
+        if (not isinstance(score, (int, float)) or not math.isfinite(score) or not 0 <= score <= 1
+                or not all(map(math.isfinite, coords))
+                or not (0 <= box.x < box.x + box.width <= 1 + 1e-12
+                        and 0 <= box.y < box.y + box.height <= 1 + 1e-12)):
+            continue
+        groups.setdefault(key, []).append((label, float(score), coords, shortened))
+
+    def order(row):
+        label, score, (x, y, w, h), shortened = row
+        return -score, y, x, w, h, shortened, label
+
+    ranked = sorted(
+        ((min(rows, key=order), len(rows)) for rows in groups.values()),
+        key=lambda group: order(group[0]),
+    )
+    return len(ranked), [{
+        "label": label,
+        "ocr_confidence": round(score, 3),
+        "occurrences_in_scan": occurrences,
+        "label_truncated": shortened,
+        "bbox_normalized": (dict(zip(("x", "y", "width", "height"), coords))
+                            if occurrences == 1 and not shortened else None),
+        "interactivity_verified": False,
+    } for (label, score, coords, shortened), occurrences in ranked[:limit]]
