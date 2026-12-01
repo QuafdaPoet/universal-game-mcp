@@ -391,3 +391,12 @@ contains no action or fallback click.
 Synthetic checks cover text in two different layouts and a symbol-only screen
 through real OCR. They do not establish real-game support, icon understanding,
 controller compatibility, long-horizon play, or native RAM compliance.
+
+For icon-heavy screens, `scan_mode="visual_inventory"` instead returns a
+bounded list of anonymous, unclassified outline regions, using the same ROI and
+session budget contract. It needs neither OCR nor registered templates. The
+bounded-resolution edge scan can miss tiny, low-contrast, nested or clipped
+details and report decorative shapes. It does not assign meaning, IDs, or
+permission to click. A whole-frame change can be unrelated to the objective;
+the verifier regression compares that signal against an unchanged target region.
+Neither visual change nor these generated fixtures proves gameplay success.

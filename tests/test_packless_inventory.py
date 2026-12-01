@@ -108,3 +108,71 @@ async def test_inventory_and_goal_share_budget(tmp_path, monkeypatch):
         assert calls == ["text", "text"]
     finally:
         ctx.storage.db.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scale", [1, 2])
+async def test_visual_inventory_is_anonymous_and_handles_small_shapes(tmp_path, monkeypatch, scale):
+    image = np.full((460, 850, 3), 24, dtype=np.uint8)
+    cv2.circle(image, (70, 120), 11, (255, 255, 255), -1)
+    cv2.circle(image, (115, 120), 11, (255, 255, 255), -1)
+    cv2.rectangle(image, (400, 280), (468, 320), (255, 255, 255), 2)
+    cv2.rectangle(image, (610, 50), (670, 85), (0, 0, 0), -1)
+    path = tmp_path / "visual.png"
+    assert cv2.imwrite(str(path), cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST))
+    ctx = UGMContext(db_path=tmp_path / "visual.db", skills_pack_dir=None,
+                     offline_fixture=str(path), ocr_backend="mock")
+    try:
+        for method in ("click", "hover", "press_keys"):
+            monkeypatch.setattr(ctx.input_controller, method, forbidden)
+        monkeypatch.setattr(ctx.ocr_engine, "read_text", forbidden)
+        before = tuple(ctx.storage.db.get_connection().iterdump())
+        server = create_server(ctx)
+        out = await call(server, scan_mode="visual_inventory", session_scan_budget=2)
+        assert out["status"] == "observed_regions" and not out["action_suggested"]
+        regions = out["candidates"]
+        assert len(regions) == 4
+        assert sum(r["bbox_normalized"]["width"] < 0.04 for r in regions) == 2
+        assert all(set(r) == {"bbox_normalized", "interactivity_verified", "region_kind"}
+                   and not r["interactivity_verified"] and r["region_kind"] == "unclassified"
+                   for r in regions)
+        cropped = await call(server, scan_mode="visual_inventory", roi=[0, .1, .25, .4],
+                             exploration_session_id=out["session"]["id"], max_results=1)
+        assert cropped["total_regions"] == 2 and cropped["truncated"]
+        assert cropped["candidates"][0]["bbox_normalized"]["y"] > .2
+        assert cropped["session"]["scans_remaining"] == 0
+        assert tuple(ctx.storage.db.get_connection().iterdump()) == before
+    finally:
+        ctx.storage.db.close()
+
+
+@pytest.mark.asyncio
+async def test_empty_visual_inventory_does_not_guess_and_rejects_scope_changes(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from ugm.core.safety import SafetyViolationError
+    from ugm import server as server_module
+
+    path = tmp_path / "blank.png"
+    assert cv2.imwrite(str(path), np.full((200, 400, 3), 75, dtype=np.uint8))
+    ctx = UGMContext(db_path=tmp_path / "blank.db", offline_fixture=str(path),
+                     skills_pack_dir=None, ocr_backend="mock")
+    try:
+        server = create_server(ctx)
+        empty = await call(server, scan_mode="visual_inventory")
+        assert empty["status"] == "no_distinct_regions"
+        assert empty["candidates"] == [] and empty["total_regions"] == 0
+        assert not empty["action_suggested"]
+
+        original = server_module.observe_regions
+
+        def replace_scope(*args):
+            result = original(*args)
+            ctx.window_manager.set_mock_window(replace(ctx.window_manager.current_window))
+            return result
+
+        monkeypatch.setattr(server_module, "observe_regions", replace_scope)
+        with pytest.raises(SafetyViolationError, match="changed"):
+            await call(server, scan_mode="visual_inventory")
+    finally:
+        ctx.storage.db.close()
