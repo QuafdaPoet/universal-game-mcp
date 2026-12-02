@@ -400,3 +400,22 @@ details and report decorative shapes. It does not assign meaning, IDs, or
 permission to click. A whole-frame change can be unrelated to the objective;
 the verifier regression compares that signal against an unchanged target region.
 Neither visual change nor these generated fixtures proves gameplay success.
+
+### Checking a specific label transition
+
+Use `verify_state` with `expected_pre_text`, `expected_text`, a narrow
+full-window-normalized `roi`, and a fresh `pre_capture_id`. The expected
+labels must be distinct, nonempty and match complete OCR items, ignoring
+case and repeated whitespace. Both readings are required, with actual
+pixel change inside that region. Ambiguous, unreadable and already-satisfied
+states do not verify a transition. This is a read-only check: it neither
+sends nor retries input, does not learn a game rule, and does not establish
+what caused a state change. Calls that omit `expected_pre_text` keep the
+previous contract.
+
+The first candidate game check is an offline OpenTTD pause objective. Select
+the actual status-bar crop and establish the readable running label for the
+pinned game build before testing. Compare running to paused, paused to
+paused with unrelated motion, and running with Fast Forward or unrelated
+motion. Keep these labels in the evaluator, not the universal core. The
+generated frame-pair regression is not a live OpenTTD or Windows input run.

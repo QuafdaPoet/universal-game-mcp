@@ -432,3 +432,44 @@ async def test_oversize_frame_still_returns_preview_without_retaining_baseline(n
     assert capture["width"] == 40 and capture["image_base64"]
     assert capture["verification_baseline_available"] is False
     assert native_ctx.pre_capture_cache == {}
+
+
+@pytest.mark.asyncio
+async def test_text_transition_via_mcp_uses_same_scope_and_stays_read_only(tmp_path, monkeypatch):
+    import cv2
+    pytest.importorskip("rapidocr_onnxruntime")
+
+    def frame(label, overlay=False):
+        image = np.full((360, 640, 3), 25, dtype=np.uint8)
+        cv2.putText(image, label, (70, 320), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 3)
+        if overlay:
+            image[20:100, 410:580] = 210
+        return image
+
+    path = tmp_path / "running.png"
+    running = frame("Running")
+    paused = frame("Paused")
+    assert cv2.imwrite(str(path), running)
+    ctx = UGMContext(db_path=tmp_path / "verify.db", skills_pack_dir=None,
+                     offline_fixture=str(path), ocr_intra_op_threads=2)
+    try:
+        for method in ("click", "hover", "press_keys"):
+            monkeypatch.setattr(ctx.input_controller, method,
+                                lambda *a, **k: pytest.fail("Verification dispatched input"))
+        before_db = tuple(ctx.storage.db.get_connection().iterdump())
+        backend = ctx.capture_manager.backend
+        frames = iter((running, paused, paused, frame("Paused", True),
+                       running, frame("Running", True)))
+        monkeypatch.setattr(backend, "capture", lambda **_: next(frames))
+        for expected in ("transition_observed", "already_satisfied", "not_observed"):
+            baseline = await call_observation(ctx, "capture_screen", {})
+            result = await call_observation(ctx, "verify_state", {
+                "pre_capture_id": baseline["capture_id"], "roi": [.03, .72, .62, .25],
+                "expected_pre_text": "Running", "expected_text": "Paused",
+            })
+            assert result["verified"] is (expected == "transition_observed")
+            assert result["details"]["transition_status"] == expected
+            assert result["evidence_level"] == "simulated"
+        assert tuple(ctx.storage.db.get_connection().iterdump()) == before_db
+    finally:
+        ctx.storage.db.close()

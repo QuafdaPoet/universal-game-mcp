@@ -149,13 +149,27 @@ class ActionVerifier:
         post_frame: np.ndarray,
         roi: Optional[NormalizedRect] = None,
         expected_text: Optional[str] = None,
-        min_diff_ratio: float = 0.005
+        min_diff_ratio: float = 0.005,
+        *,
+        expected_pre_text: Optional[str] = None
     ) -> VerificationResult:
         """
         Compares frames before and after an action to confirm state change.
         Optionally verifies that expected text appears in the ROI.
         """
         t0 = time.perf_counter()
+
+        def normalize(text: str) -> str:
+            return " ".join(text.casefold().split())
+
+        if expected_pre_text is not None:
+            before_label = normalize(expected_pre_text)
+            after_label = normalize(expected_text or "")
+            if roi is None or not before_label or not after_label or before_label == after_label:
+                raise ValueError("Text transition requires a region and two distinct nonempty labels.")
+            if not 0 <= min_diff_ratio <= 1:
+                raise ValueError("Text transition minimum diff ratio must be in [0, 1].")
+
         if pre_frame is None or post_frame is None:
             return VerificationResult(
                 verified=False,
@@ -174,7 +188,8 @@ class ActionVerifier:
             crop_pre = pre_frame[bbox.y:bbox.bottom, bbox.x:bbox.right]
             crop_post = post_frame[bbox.y:bbox.bottom, bbox.x:bbox.right]
 
-        if crop_pre.shape != crop_post.shape:
+        if (crop_pre.shape != crop_post.shape
+                or (expected_pre_text is not None and pre_frame.shape != post_frame.shape)):
             return VerificationResult(
                 verified=False,
                 diff_ratio=1.0,
@@ -182,11 +197,48 @@ class ActionVerifier:
                 latency_ms=(time.perf_counter() - t0) * 1000.0
             )
 
+        if expected_pre_text is not None and crop_pre.size == 0:
+            return VerificationResult(
+                verified=False, diff_ratio=0.0, message="Verification region contains no pixels.",
+                latency_ms=(time.perf_counter() - t0) * 1000.0,
+                details={"error": "empty_region"},
+            )
         diff = cv2.absdiff(crop_pre, crop_post)
         diff_gray = cv2.cvtColor(diff, cv2.COLOR_BGR2GRAY)
         changed_pixels = np.count_nonzero(diff_gray > 20)
         total_pixels = max(1, diff_gray.size)
         diff_ratio = float(changed_pixels / total_pixels)
+
+        if expected_pre_text is not None:
+            def read_labels(frame: np.ndarray, tag: str) -> list[str]:
+                labels = self.ocr_engine.read_text(frame, roi=roi, event_tag=tag)
+                return [label for item in labels.items if (label := normalize(item.text))]
+
+            pre = read_labels(pre_frame, "transition_before")
+            post = read_labels(post_frame, "transition_after")
+
+            def ambiguous(labels: list[str]) -> bool:
+                return sum(label in (before_label, after_label) for label in labels) > 1
+
+            if ambiguous(pre) or ambiguous(post):
+                status = "ambiguous"
+            elif not pre or not post:
+                status = "unreadable"
+            elif after_label in pre and after_label in post:
+                status = "already_satisfied"
+            elif before_label not in pre:
+                status = "unexpected_baseline"
+            elif after_label not in post or diff_ratio <= 0 or diff_ratio < min_diff_ratio:
+                status = "not_observed"
+            else:
+                status = "transition_observed"
+            return VerificationResult(
+                verified=status == "transition_observed",
+                diff_ratio=diff_ratio,
+                message=f"Text transition: {status}. This compares observations, not action causation.",
+                latency_ms=(time.perf_counter() - t0) * 1000.0,
+                details={"transition_status": status},
+            )
 
         visual_change_detected = diff_ratio >= min_diff_ratio
         text_verified = True
