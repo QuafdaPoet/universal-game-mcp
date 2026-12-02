@@ -64,3 +64,37 @@ def test_unrelated_background_change_does_not_verify_target_region():
     target = NormalizedRect(.1, .3, .2, .2)
     localized = verifier.verify_selection(before, after, roi=target)
     assert not localized.verified and localized.diff_ratio == 0
+
+
+@pytest.mark.parametrize(("pre", "post", "status"), [
+    (["Running"], [" Paused "], "transition_observed"),
+    (["PAUSED"], ["PAUSED"], "already_satisfied"),
+    (["Running"], ["Fast Forward"], "not_observed"),
+    (["Running"], ["Unpaused"], "not_observed"),
+    ([], ["Paused"], "unreadable"),
+    (["Running"], [], "unreadable"),
+    (["Running", "Paused"], ["Paused"], "ambiguous"),
+    (["Running"], ["Paused", "PAUSED"], "ambiguous"),
+    (["Running"], ["Running", "Paused"], "ambiguous"),
+    (["Uncertain"], ["Paused"], "unexpected_baseline"),
+])
+def test_text_transition_needs_two_distinct_unambiguous_states(pre, post, status):
+    from types import SimpleNamespace
+
+    target = NormalizedRect(.10, .80, .50, .15)
+    before = np.zeros((100, 100, 3), dtype=np.uint8)
+    after = before.copy()
+    after[80:95, 10:60] = 255
+
+    def read_text(frame, *, roi, event_tag):
+        assert roi == target
+        return SimpleNamespace(items=[
+            SimpleNamespace(text=label) for label in (pre if frame is before else post)
+        ])
+
+    verifier = ActionVerifier(None, SimpleNamespace(read_text=read_text), None)
+    result = verifier.verify_selection(
+        before, after, roi=target, expected_text="Paused", expected_pre_text="Running"
+    )
+    assert result.verified is (status == "transition_observed")
+    assert result.details["transition_status"] == status

@@ -946,14 +946,28 @@ def create_server(context: Optional[UGMContext] = None) -> MCPServer:
         expected_text: Optional[str] = None,
         roi: Optional[List[float]] = None,
         pre_capture_id: Optional[str] = None,
-        min_diff_ratio: float = 0.005
+        min_diff_ratio: float = 0.005,
+        expected_pre_text: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Without a baseline, checks that expected_text appears in the current frame or ROI.
         With pre_capture_id, checks frame change and any requested text in full-window coordinates.
+        For a read-only exact-label transition check, supply expected_pre_text, expected_text,
+        a positive-size ROI and a pre_capture_id. This verifies a change in the observed label,
+        not that a particular input caused it. If the goal label was already present in both
+        frames, transition_status is already_satisfied rather than verified.
         Baselines expire after 60 seconds or when attachment or capture scope changes.
         """
-        norm_roi = NormalizedRect(roi[0], roi[1], roi[2], roi[3]) if roi and len(roi) == 4 else None
+        transition_args = {}
+        if expected_pre_text is not None:
+            if pre_capture_id is None or roi is None:
+                raise ValueError("Text transition requires a pre_capture_id and ROI.")
+            norm_roi = _parse_observation_roi(roi, "Text transition")
+            transition_args["expected_pre_text"] = expected_pre_text
+        else:
+            norm_roi = NormalizedRect(*roi) if roi and len(roi) == 4 else None
+
+
         def invalid_baseline() -> Dict[str, Any]:
             return {
                 "verified": False,
@@ -991,7 +1005,8 @@ def create_server(context: Optional[UGMContext] = None) -> MCPServer:
             post_frame=post_frame,
             roi=norm_roi,
             expected_text=expected_text,
-            min_diff_ratio=min_diff_ratio
+            min_diff_ratio=min_diff_ratio,
+            **transition_args,
         )
         result = ver_res.to_dict()
         result["evidence_level"] = (
